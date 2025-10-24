@@ -1,0 +1,82 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Color Prediction Demo</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body{font-family:Inter,system-ui,Arial;margin:0;background:#f3f4f6}
+    .container{max-width:900px;margin:36px auto;padding:20px}
+    .card{background:white;padding:16px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,0.06)}
+    .buttons button{padding:10px 16px;margin-right:8px;border:none;border-radius:6px;cursor:pointer}
+    .red{background:#ef4444;color:white}
+    .green{background:#16a34a;color:white}
+    .yellow{background:#f59e0b;color:#000}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Color Prediction — Demo (Play Money)</h1>
+    <div class="card" id="auth">
+      <h3>Login (demo)</h3>
+      <div>Player: player@demo / playerpass | Admin: admin@demo / DemoPass!23</div>
+      <input id="email" placeholder="email" value="player@demo" />
+      <input id="pass" placeholder="password" type="password" value="playerpass" />
+      <button id="login">Login</button>
+      <div id="who"></div>
+    </div>
+
+    <div class="card" id="playerPanel" style="margin-top:16px;display:none">
+      <h3>Player Panel</h3>
+      <div>Balance: <span id="balance">-</span></div>
+      <div style="margin-top:8px">Bet Amount: <input id="betAmt" value="10" style="width:80px" /></div>
+      <div class="buttons" style="margin-top:8px">
+        <button class="red" data-choice="RED">RED</button>
+        <button class="green" data-choice="GREEN">GREEN</button>
+        <button class="yellow" data-choice="YELLOW">YELLOW</button>
+      </div>
+      <div style="margin-top:12px"><strong>Rounds (latest)</strong><div id="rounds"></div></div>
+    </div>
+
+    <div class="card" id="adminPanel" style="margin-top:16px;display:none">
+      <h3>Admin Panel</h3>
+      <button id="createRound">Create Round</button>
+      <div style="margin-top:8px">Rounds:<div id="adminRounds"></div></div>
+    </div>
+
+    <div style="margin-top:16px;">Read README inside the ZIP for Docker Compose run instructions.</div>
+  </div>
+
+  <script>
+    const API = (location.origin.indexOf(':3000')>-1? 'http://localhost:4000' : 'http://localhost:4000');
+    let token = null;
+    document.getElementById('login').onclick = async ()=>{
+      const email = document.getElementById('email').value;
+      const pass = document.getElementById('pass').value;
+      const res = await fetch(API + '/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email, password:pass})});
+      const j = await res.json();
+      if(j.token){ token = j.token; localStorage.setItem('token', token); document.getElementById('who').innerText = j.user.email + ' ('+j.user.role+')';
+        if(j.user.role==='player'){ document.getElementById('playerPanel').style.display='block'; document.getElementById('adminPanel').style.display='none'; loadWallet(); loadRounds(); }
+        if(j.user.role==='admin'){ document.getElementById('adminPanel').style.display='block'; document.getElementById('playerPanel').style.display='block'; loadWallet(); loadRounds(); loadAdminRounds(); }
+      } else { alert('login failed'); }
+    };
+
+    async function loadWallet(){ const r = await fetch(API + '/wallet',{headers:{'authorization':'Bearer '+token}}); const j = await r.json(); document.getElementById('balance').innerText = (j.wallet? (j.wallet.balance_cents/100).toFixed(2): '0'); }
+    async function loadRounds(){ const r = await fetch(API + '/bets/rounds'); const j = await r.json(); const el = document.getElementById('rounds'); el.innerHTML=''; j.rows.forEach(r=>{ el.innerHTML += `<div style="margin:6px 0;padding:8px;background:#f9fafb;border-radius:6px">id:${r.id} | status:${r.status} | outcome:${r.outcome||'-'} | seed_hash:${r.seed_hash.slice(0,8)}...</div>` }); }
+    async function loadAdminRounds(){ const r = await fetch(API + '/bets/rounds'); const j = await r.json(); const el = document.getElementById('adminRounds'); el.innerHTML=''; j.rows.forEach(r=>{ el.innerHTML += `<div style="margin:6px 0;padding:8px;background:#fff;border-radius:6px"><div>id:${r.id} status:${r.status} outcome:${r.outcome||'-'}</div><div style="margin-top:6px"><button data-id="${r.id}" class="settleBtn">Settle</button></div></div>` }); Array.from(document.getElementsByClassName('settleBtn')).forEach(b=>b.onclick = async (ev)=>{ const id = ev.target.getAttribute('data-id'); const res = await fetch(API + '/admin/settle/' + id,{method:'POST',headers:{'authorization':'Bearer '+token}}); const jj = await res.json(); alert(JSON.stringify(jj)); loadAdminRounds(); loadRounds(); loadWallet(); }); }
+
+    document.querySelectorAll('.buttons button').forEach(b=>b.onclick = async (ev)=>{
+      const choice = ev.target.getAttribute('data-choice');
+      const amt = Math.max(1, parseFloat(document.getElementById('betAmt').value)||1);
+      // use first open round
+      const rr = await fetch(API + '/bets/rounds'); const j = await rr.json(); if(!j.rows.length) return alert('no rounds'); const roundId = j.rows[0].id;
+      const res = await fetch(API + '/bets/place',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+token},body:JSON.stringify({ roundId, choice, amount_cents: Math.round(amt*100) })}); const rj = await res.json(); if(rj.ok){ alert('bet placed'); loadWallet(); } else { alert('err: ' + JSON.stringify(rj)); }
+    });
+
+    document.getElementById('createRound').onclick = async ()=>{ const res = await fetch(API + '/admin/create-round',{method:'POST',headers:{'authorization':'Bearer '+token}}); const j = await res.json(); alert(JSON.stringify(j)); loadAdminRounds(); loadRounds(); }
+
+    // load if saved token
+    const saved = localStorage.getItem('token'); if(saved){ token = saved; /* try to fetch wallet to validate */ fetch(API + '/wallet',{headers:{'authorization':'Bearer '+token}}).then(r=>r.json()).then(j=>{ if(j.wallet) { document.getElementById('playerPanel').style.display='block'; loadRounds(); loadAdminRounds(); loadWallet(); } }); }
+  </script>
+</body>
+</html>
